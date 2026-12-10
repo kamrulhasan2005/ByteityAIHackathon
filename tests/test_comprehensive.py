@@ -209,6 +209,18 @@ async def test_validation_errors():
         r = await client.post("/decide", content=b"{bad", headers={"content-type": "application/json"})
         assert r.status_code == 400 and r.json() == {"error": "MALFORMED_JSON"}
 
+        # Non-object JSON -> MALFORMED_JSON
+        r = await client.post("/decide", json=[1, 2, 3])
+        assert r.status_code == 400 and r.json() == {"error": "MALFORMED_JSON"}
+
+        # MISSING_FIELD (seq missing)
+        r = await client.post("/decide", json={"session_id": "S-1", "type": "SESSION_END", "ts": _ts(22, 0), "received_at": _ts(22, 0)})
+        assert r.status_code == 400 and r.json() == {"error": "MISSING_FIELD"}
+
+        # INVALID_FIELD (string seq instead of int — strict mode prevents coercion)
+        r = await client.post("/decide", json={"session_id": "S-1", "seq": "1", "type": "SESSION_END", "ts": _ts(22, 0), "received_at": _ts(22, 0)})
+        assert r.status_code == 400 and r.json() == {"error": "INVALID_FIELD"}
+
         # UNKNOWN_TYPE
         r = await client.post("/decide", json={"session_id": "S-1", "seq": 1, "type": "FOO", "ts": _ts(22, 0), "received_at": _ts(22, 0)})
         assert r.status_code == 400 and r.json() == {"error": "UNKNOWN_TYPE"}

@@ -27,6 +27,21 @@ async def test_health():
         assert r.json() == {"status": "ok"}
 
 
+async def test_openapi_has_request_and_response_schemas():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.get("/openapi.json")
+        assert r.status_code == 200
+        schema = r.json()
+        post_decide = schema["paths"]["/decide"]["post"]
+        assert "requestBody" in post_decide
+        assert "application/json" in post_decide["requestBody"]["content"]
+        schemas = schema["components"]["schemas"]
+        assert "DecideEventRequest" in schemas
+        assert "DecideResponse" in schemas
+        assert "ErrorResponse" in schemas
+
+
 async def test_night_0_exact_replay():
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     deliveries = data["deliveries"]
