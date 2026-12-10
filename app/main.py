@@ -13,6 +13,15 @@ app = FastAPI(title="Night Watch", version="0.1.0")
 manager = SessionManager()
 
 
+@app.get("/")
+async def root() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "Night Watch",
+        "endpoints": {"health": "/health", "decide": "/decide", "docs": "/docs"},
+    }
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
