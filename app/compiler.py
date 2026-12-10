@@ -619,7 +619,10 @@ def _identify_fact(phrase: str) -> str | None:
 
     # 2. Features (f.*)
     # Extract window number if present
-    m_win = re.search(r"\b(?:in\s+the\s+|last\s+|past\s+)(\d+)\s+minutes?\b", p)
+    m_win = re.search(
+        r"\b(?:in\s+(?:the\s+)?|last\s+|past\s+|within\s+(?:the\s+)?|during\s+(?:the\s+)?)(\d+)\s+minutes?\b",
+        p,
+    )
     win = int(m_win.group(1)) if m_win else None
 
     # mins_since_*
@@ -638,7 +641,7 @@ def _identify_fact(phrase: str) -> str | None:
             return "f.mins_since_out"
 
     # latest earlier string features
-    if ("latest" in p or "last" in p or "most recent" in p):
+    if "latest" in p or "last" in p or "most recent" in p or "earlier" in p:
         if "memo" in p:
             if "mfs" in p or "cash-out" in p or "outgoing" in p:
                 return "f.last_out_memo"
@@ -673,26 +676,28 @@ def _identify_fact(phrase: str) -> str | None:
                     return "f.out_sum_30m_inc"
                 if win in (15, 30, 60, 90):
                     return f"f.out_sum_{win}m"
-            else:
-                if win == 60:
-                    return "f.out_cnt_60m"
-                if win in (10, 15, 20, 25, 30):
-                    return f"f.out_count_{win}m"
+                return None
+            if win == 60:
+                return "f.out_cnt_60m"
+            if win in (10, 15, 20, 25, 30):
+                return f"f.out_count_{win}m"
+            return None
 
         # MFS cash-outs
-        if ("different" in p or "distinct" in p or "unique" in p) and "agent" in p and win == 90:
-            return "f.agents_90m"
-        if ("largest" in p or "maximum" in p or "max" in p) and ("mfs" in p or "cash-out" in p) and win == 45:
-            return "f.cash_max_45m"
-        if ("mfs" in p or "cash-out" in p):
+        if ("different" in p or "distinct" in p or "unique" in p) and "agent" in p:
+            return "f.agents_90m" if win == 90 else None
+        if ("largest" in p or "maximum" in p or "max" in p) and ("mfs" in p or "cash-out" in p):
+            return "f.cash_max_45m" if win == 45 else None
+        if "mfs" in p or "cash-out" in p:
             if "customer" in p and win == 60:
                 return "f.cash_count_60m"
             if "account" in p and win == 10:
                 return "f.cashouts_10m"
+            return None
 
         # Bill payments
-        if "bill payment" in p and win == 20:
-            return "f.bills_20m"
+        if "bill payment" in p:
+            return "f.bills_20m" if win == 20 else None
 
         # Card payments
         if ("card payment" in p or "card" in p) and ("largest" in p or "maximum" in p or "max" in p):
@@ -700,8 +705,9 @@ def _identify_fact(phrase: str) -> str | None:
                 return "f.card_max_120m"
             if win == 30:
                 return "f.card_max_30m"
+            return None
         if "card payment" in p or "same card" in p:
-            if ("100" in p or "small" in p or "at most 100" in p) and win == 10:
+            if ("at most 100" in p or "100 taka or less" in p or "small" in p) and win == 10:
                 return "f.small_card_10m"
             if win == 5:
                 return "f.card_cnt_5m"
@@ -711,6 +717,7 @@ def _identify_fact(phrase: str) -> str | None:
                 return "f.card_txn_15m"
             if win == 30:
                 return "f.card_30m"
+            return None
 
         # Payee senders (distinct sending accounts to same payee)
         if ("different" in p or "distinct" in p or "unique" in p) and ("payee" in p or "same payee" in p):
@@ -720,17 +727,18 @@ def _identify_fact(phrase: str) -> str | None:
                 return "f.cp_senders_30m"
             if win == 60:
                 return "f.senders_to_cp_60m" if inc_curr else "f.payers_60m"
+            return None
 
         # Device features
         if "device" in p:
-            if ("different" in p or "distinct" in p or "unique" in p) and "customer" in p and ("login" in p or "log in" in p) and "transfer" not in p and win == 60:
-                return "f.devices_60m"
-            if ("different" in p or "distinct" in p or "unique" in p) and ("same device" in p or "of the device" in p) and win == 60:
-                return "f.dev_people_60m"
-            if ("10000" in p or "big" in p) and win == 60:
-                return "f.dev_big_60m"
-            if "fail" in p and ("same device" in p or "of the device" in p) and win == 30:
-                return "f.dev_fail_30m"
+            if ("different" in p or "distinct" in p or "unique" in p) and "customer" in p and ("login" in p or "log in" in p) and "transfer" not in p:
+                return "f.devices_60m" if win == 60 else None
+            if ("different" in p or "distinct" in p or "unique" in p) and ("same device" in p or "of the device" in p):
+                return "f.dev_people_60m" if win == 60 else None
+            if ("at least 10000" in p or "10000 taka or more" in p or "10000 or more" in p or "big" in p):
+                return "f.dev_big_60m" if win == 60 else None
+            if "fail" in p and ("same device" in p or "of the device" in p):
+                return "f.dev_fail_30m" if win == 30 else None
 
         # Failed logins of same customer
         if "fail" in p and ("login" in p or "log in" in p):
@@ -738,6 +746,7 @@ def _identify_fact(phrase: str) -> str | None:
                 return "f.failed_25m"
             if win in (20, 30, 45, 60):
                 return f"f.failed_logins_{win}m"
+            return None
 
         # Customer transfer/login amount sum
         if ("sum" in p or "total" in p) and "customer" in p and ("login" in p or "log in" in p) and win == 60:
@@ -861,12 +870,21 @@ def _parse_leaf(leaf: str, strings: list[str]) -> dict[str, Any]:
         if "first paid" in p:
             return {"fact": "counterparty.first_seen_days", "op": op, "value": val}
 
+    has_explicit_op = bool(
+        re.search(
+            r"\b(?:equals|is\s+equal\s+to|is\s+not\s+equal\s+to|is\s+something\s+other\s+than|"
+            r"does\s+not\s+equal|is\s+one\s+of|is\s+none\s+of|is\s+missing|is\s+null|"
+            r"contains\s+any\s+of|is\s+true|is\s+false|the\s+number|the\s+string)\b",
+            p,
+        )
+    )
+
     # --- Shorthand 2: "transfer to a payee they/this customer has never paid before" ---
-    if ("never paid" in p and "payee" in p) or re.search(r"\bpayee\s+is\s+new\b", p):
+    if not has_explicit_op and (("never paid" in p and "payee" in p) or re.search(r"\bpayee\s+is\s+new\b", p)):
         return {"fact": "counterparty.is_new", "op": "eq", "value": True}
 
     # --- Shorthand 3: confirmed fraudster ---
-    if ("confirmed" in p and "fraud" in p and "payee" in p) and not re.search(r"\bequals\b|\bis\s+equal\s+to\b|\bis\s+(?:true|false)\b", p):
+    if not has_explicit_op and ("confirmed" in p and "fraud" in p and "payee" in p):
         return {"fact": "counterparty.confirmed_fraud", "op": "eq", "value": True}
 
     # --- Shorthand 4: failed logins / outgoing payments / etc. in W minutes ---
@@ -879,27 +897,30 @@ def _parse_leaf(leaf: str, strings: list[str]) -> dict[str, Any]:
 
     # --- Shorthand 5: "sent by RTGS/NPSB/BEFTN/INTERNAL" ---
     m_rail = re.search(r"\b(?:sent\s+(?:by|via|over)|over\s+the\s+rail|rail\s+is)\s+(NPSB|BEFTN|RTGS|INTERNAL)\b", s, re.I)
-    if m_rail and "is one of" not in p and "is none of" not in p:
+    if m_rail and not has_explicit_op:
         return {"fact": "event.rail", "op": "eq", "value": m_rail.group(1).upper()}
 
     # --- Shorthand 6: "the event is a <event_type>" / "it's a <event_type>" ---
-    if re.match(r"^(?:it(?:'s|\s+is)\s+an?\s+|(?:this|the)\s+event\s+is\s+an?\s+)", p):
+    if not has_explicit_op and re.match(r"^(?:it(?:'s|\s+is)\s+an?\s+|(?:this|the)\s+event\s+is\s+an?\s+)", p):
         for pat, etype in _EVENT_TYPE_PHRASES:
             if pat.search(s):
                 return {"fact": "event.type", "op": "eq", "value": etype}
 
     # --- Shorthand 7: "customer is elderly/student/..." or "aged 60 or more" ---
-    if re.match(r"^(?:the\s+)?customer\s+(?:is\s+(?:an?\s+)?|belongs\s+to\s+)(elderly|student|salaried|business|general|expat\s+famil(?:y|ies))\b", p) or re.fullmatch(r"(?:an?\s+)?(?:elderly|student|salaried|business)\s+customers?", p):
+    if not has_explicit_op and (
+        re.match(r"^(?:the\s+)?customer\s+(?:is\s+(?:an?\s+)?|belongs\s+to\s+)(elderly|student|salaried|business|general|expat\s+famil(?:y|ies))\b", p)
+        or re.fullmatch(r"(?:an?\s+)?(?:elderly|student|salaried|business)\s+customers?", p)
+    ):
         for pat, seg in _ENUM_PHRASES["event.customer.segment"]:
             if pat.search(s):
                 return {"fact": "event.customer.segment", "op": "eq", "value": seg}
-    if re.search(r"\b(?:customer(?:'s)?\s+)?age\s+band\b|\baged\s+(?:18-25|26-35|36-45|46-59|60\+|60\s+or\s+more)", p):
+    if not has_explicit_op and re.search(r"\b(?:customer(?:'s)?\s+)?age\s+band\b|\baged\s+(?:18-25|26-35|36-45|46-59|60\+|60\s+or\s+more)", p):
         for pat, ab in _ENUM_PHRASES["event.customer.age_band"]:
             if pat.search(s):
                 return {"fact": "event.customer.age_band", "op": "eq", "value": ab}
 
     # --- Shorthand 7b: card entry mode ---
-    if re.search(r"\b(?:card\s+was\s+used|used|card\s+payment\s+is)\s+(?:online|at\s+a\s+point\s+of\s+sale|POS)\b", p):
+    if not has_explicit_op and re.search(r"\b(?:card\s+was\s+used|used|card\s+payment\s+is)\s+(?:online|at\s+a\s+point\s+of\s+sale|POS)\b", p):
         for pat, em in _ENUM_PHRASES["event.entry_mode"]:
             if pat.search(s):
                 return {"fact": "event.entry_mode", "op": "eq", "value": em}
@@ -911,7 +932,7 @@ def _parse_leaf(leaf: str, strings: list[str]) -> dict[str, Any]:
         return {"fact": "event.success", "op": "eq", "value": True}
 
     # --- Shorthand 9: "geo is (the customer's )?home" ---
-    if re.search(r"\b(?:made\s+(?:at|in|from)|geo\s+is)\s+(?:the\s+customer(?:'s)?\s+)?(?:home\s+(?:city|district|geo)|usual\s+(?:city|district))\b", p):
+    if not has_explicit_op and re.search(r"\b(?:made\s+(?:at|in|from)|geo\s+is)\s+(?:the\s+customer(?:'s)?\s+)?(?:home\s+(?:city|district|geo)|usual\s+(?:city|district))\b", p):
         return {"fact": "txn.geo_is_home", "op": "eq", "value": True}
 
     # --- Standard operator splits (longest / most specific first) ---
@@ -961,7 +982,10 @@ def _parse_leaf(leaf: str, strings: list[str]) -> dict[str, Any]:
             return {"fact": fact, "op": b[0], "value": b[1]}
 
     # 6. eq ("<fact> equals <val>" / "<fact> is <val>")
-    m_eq = re.match(r"^(.+?)\s+(?:is\s+equal\s+to|equals|is|was|==|=)\s+(.+)$", s, re.I)
+    # Try unambiguous operators first so "is" inside fact names ("whether the payee is new") doesn't steal the split.
+    m_eq = re.match(r"^(.+?)\s+(?:is\s+equal\s+to|equals|==|=)\s+(.+)$", s, re.I)
+    if not m_eq:
+        m_eq = re.match(r"^(.+)\s+(?:is|was)\s+(.+)$", s, re.I)
     if m_eq:
         fact = _identify_fact(m_eq.group(1)) or "__unknown__"
         val = _parse_typed_literal(m_eq.group(2), strings, fact_hint=fact)

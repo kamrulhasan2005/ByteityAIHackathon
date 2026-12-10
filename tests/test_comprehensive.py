@@ -112,6 +112,13 @@ def test_compiler_various_constructs():
         'If whether the payee is new equals the number 1, approve it with no fraud reason, and keep checking the rest.'
     )
     assert c4["when"] == {"fact": "counterparty.is_new", "op": "eq", "value": 1}
+    assert type(c4["when"]["value"]) is int
+
+    # Undefined window (5m for out_count is not in Section 2) -> __unknown__ (missing)
+    c_unk = compile_rule_text(
+        'If the number of outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 5 minutes before this one is 1 or more, hold it for the analysts as an account takeover, and keep checking the rest.'
+    )
+    assert c_unk["when"]["fact"].startswith("__unknown__")
 
     c5 = compile_rule_text(
         'If all of an empty list of conditions are met, which is always true, hold it for the analysts as a social engineering scam, and don\'t check any further rules.'
@@ -194,8 +201,96 @@ def test_all_builtin_facts_and_features():
     assert compute_feature("f.tr_max_60m", cur_tr, t2, history) == 12000
     assert compute_feature("f.payers_60m", cur_tr, t2, history) == 1
     assert compute_feature("f.senders_to_cp_60m", cur_tr, t2, history) == 1
+    assert compute_feature("f.senders_15m", cur_tr, t2, history) == 1
+    assert compute_feature("f.cp_senders_30m", cur_tr, t2, history) == 1
+    assert compute_feature("f.bills_20m", cur_tr, t2, history) == 1
+    assert compute_feature("f.cash_count_60m", cur_tr, t2, history) == 1
+    assert compute_feature("f.cash_max_45m", cur_tr, t2, history) == 3000
+    assert compute_feature("f.cashouts_10m", cur_tr, t2, history) == 1
+    assert compute_feature("f.cust_amt_60m", cur_tr, t2, history) == 12000
+    assert compute_feature("f.dev_fail_30m", cur_tr, t2, history) == 1
+    assert compute_feature("f.dev_people_60m", cur_tr, t2, history) == 1
+    assert compute_feature("f.failed_25m", cur_tr, t2, history) == 1
+    assert compute_feature("f.failed_logins_20m", cur_tr, t2, history) == 1
+    assert compute_feature("f.failed_logins_30m", cur_tr, t2, history) == 1
+    assert compute_feature("f.failed_logins_45m", cur_tr, t2, history) == 1
+    assert compute_feature("f.failed_logins_60m", cur_tr, t2, history) == 1
+    assert compute_feature("f.out_count_10m", cur_tr, t2, history) == 4
+    assert compute_feature("f.out_count_15m", cur_tr, t2, history) == 4
+    assert compute_feature("f.out_count_20m", cur_tr, t2, history) == 4
+    assert compute_feature("f.out_count_25m", cur_tr, t2, history) == 4
+    assert compute_feature("f.out_count_30m", cur_tr, t2, history) == 4
+    assert compute_feature("f.out_sum_15m", cur_tr, t2, history) == 15580
+    assert compute_feature("f.out_sum_60m", cur_tr, t2, history) == 15580
+    assert compute_feature("f.out_sum_90m", cur_tr, t2, history) == 15580
+
+    cur_card = {
+        "type": "CARD_TXN",
+        "customer": _customer(),
+        "account_id": "A-1",
+        "amount": 200,
+        "card_id": "CARD-1",
+        "merchant": {"id": "M1", "category": "GROCERY", "country": "BD"},
+        "entry_mode": "POS",
+    }
+    assert compute_feature("f.card_30m", cur_card, t2, history) == 1
+    assert compute_feature("f.card_cnt_5m", cur_card, t2, history) == 0
+    assert compute_feature("f.card_count_10m", cur_card, t2, history) == 1
+    assert compute_feature("f.card_txn_15m", cur_card, t2, history) == 1
+    assert compute_feature("f.card_max_30m", cur_card, t2, history) == 80
+    assert compute_feature("f.card_max_120m", cur_card, t2, history) == 200
+    assert compute_feature("f.small_card_10m", cur_card, t2, history) == 1
+    assert compute_builtin_fact("txn.geo_is_home", cur_card, t2, {"A-1": 40000}, set(), history) is None
+
+    cur_mfs = {
+        "type": "MFS_CASHOUT",
+        "customer": _customer(),
+        "account_id": "A-1",
+        "amount": 1000,
+        "agent_id": "AG-2",
+        "geo": "Dhaka",
+    }
+    assert compute_feature("f.agents_90m", cur_mfs, t2, history) == 2
     # Missing key on TRANSFER -> card features are None (not 0!)
     assert compute_feature("f.card_30m", cur_tr, t2, history) is None
+
+
+async def test_facts_filtering_excludes_disabled_and_event_fields():
+    rules = [
+        {
+            "id": "R-EN",
+            "priority": 10,
+            "enabled": True,
+            "text": "If the amount is 500 or more and whether the payee is new equals true, hold it for the analysts as an account takeover, and keep checking the rest.",
+        },
+        {
+            "id": "R-DIS",
+            "priority": 20,
+            "enabled": False,
+            "text": "If the customer's SIM was swapped 60 minutes ago or less, decline it as an account takeover, and don't check any further rules.",
+        },
+    ]
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r1 = await client.post("/decide", json=_session_start("S-FACTS", rules=rules))
+        assert r1.status_code == 200
+        assert "balance_after" not in r1.json()
+        assert "facts" not in r1.json()
+
+        # CARD_TXN reaches rule engine: counterparty.is_new is null, event.amount & disabled f.mins_since_sim_swap excluded
+        r2 = await client.post("/decide", json={
+            "session_id": "S-FACTS", "seq": 2, "type": "CARD_TXN",
+            "ts": _ts(22, 5), "received_at": _ts(22, 5),
+            "customer": _customer(), "account_id": "A-1", "amount": 600,
+            "card_id": "CARD-1", "merchant": {"id": "M1", "category": "GROCERY", "country": "BD"},
+            "entry_mode": "POS",
+        })
+        assert r2.status_code == 200
+        body = r2.json()
+        assert body["decision"] == "APPROVE"
+        assert body["facts"] == {"counterparty.is_new": None}
+        assert "event.amount" not in body["facts"]
+        assert "f.mins_since_sim_swap" not in body["facts"]
 
 
 # ---------------------------------------------------------------------------
